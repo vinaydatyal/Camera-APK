@@ -78,6 +78,7 @@
             <TextView android:id="@+id/btnTimer" style="@style/Pill" />
             <TextView android:id="@+id/btnStab" style="@style/Pill" />
             <TextView android:id="@+id/btnMic" style="@style/Pill" />
+            <TextView android:id="@+id/btnRide" style="@style/Pill" />
 
             <Space
                 android:layout_width="0dp"
@@ -109,7 +110,6 @@
             <TextView android:id="@+id/btnEffect" style="@style/Pill" />
             <TextView android:id="@+id/btnExposure" style="@style/Pill" android:text="± Exposure" />
             <TextView android:id="@+id/btnMirror" style="@style/Pill" />
-            <TextView android:id="@+id/btnRide" style="@style/Pill" />
             <TextView android:id="@+id/btnWind" style="@style/Pill" />
             <TextView android:id="@+id/btnOverlay" style="@style/Pill" />
             <TextView android:id="@+id/btnOverlayPos" style="@style/Pill" />

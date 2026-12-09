@@ -1558,13 +1558,21 @@ class MainActivity : AppCompatActivity() {
         }
         b.btnRide.setOnClickListener {
             rideAuto = !rideAuto
-            Toast.makeText(
-                this,
-                if (rideAuto) "Ride mode on: screen goes dark ${RIDE_DELAY_MS / 1000}s after recording starts. Tap to wake."
-                else "Ride mode off",
-                Toast.LENGTH_SHORT
-            ).show()
-            scheduleRideMode()
+            if (rideAuto && isRecording) {
+                // Already recording: go dark right away (after a moment, so this tap isn't a "wake").
+                handler.removeCallbacks(rideEnter)
+                handler.postDelayed(rideEnter, 1200)
+                Toast.makeText(this, "Ride mode on – tap the screen to wake", Toast.LENGTH_SHORT).show()
+            } else {
+                if (!rideAuto) exitRideMode()
+                Toast.makeText(
+                    this,
+                    if (rideAuto) "Ride mode on – screen goes dark ${RIDE_DELAY_MS / 1000}s after you start recording"
+                    else "Ride mode off – screen stays on",
+                    Toast.LENGTH_SHORT
+                ).show()
+                scheduleRideMode()
+            }
             refreshUi()
         }
         b.btnWind.setOnClickListener {
@@ -1792,7 +1800,8 @@ class MainActivity : AppCompatActivity() {
         active(b.btnMicSource, micChoice != "phone")
         b.btnMicSource.isEnabled = !isRecording
         b.btnOverlay.isEnabled = !isRecording
-        b.btnRide.text = if (rideAuto) "🏍 Ride mode On" else "🏍 Ride mode Off"
+        b.btnRide.text = "🏍 Ride"
+        b.btnRide.contentDescription = if (rideAuto) "Ride mode on" else "Ride mode off"
         active(b.btnRide, rideAuto)
         b.btnRide.visibility = if (mode == Mode.PHOTO) View.GONE else View.VISIBLE
         b.btnGrid.text = "# Grid"
@@ -1800,9 +1809,8 @@ class MainActivity : AppCompatActivity() {
         b.gridOverlay.visibility = if (gridOn) View.VISIBLE else View.GONE
 
         b.btnStab.text = when {
-            !stabilizationSupported -> "Stabilize N/A"
-            stabilizationActive -> "✋ Stabilize On"
-            else -> "✋ Stabilize Off"
+            !stabilizationSupported -> "✋ N/A"
+            else -> "✋ Stab"
         }
         active(b.btnStab, stabilizationActive)
         b.btnStab.alpha = if (stabilizationSupported) 1f else 0.5f
@@ -2416,7 +2424,6 @@ class MainActivity : AppCompatActivity() {
             SettingRow("Dual / Vlog", "Recording quality", b.btnDualQuality, { if (dualFullHd) "1080p" else "720p" }),
             SettingRow("Sound", "Microphone", b.btnMicSource, { Mics.find(this, micChoice).label }),
             SettingRow("Sound", "Wind filter", b.btnWind, { arrayOf("Off", "Light", "Strong")[windLevel] }),
-            SettingRow("Ride", "Ride mode (dark screen)", b.btnRide, { if (rideAuto) "On" else "Off" }),
             SettingRow("Ride", "Floating window when you leave", b.btnPip, {
                 arrayOf("Off", "While recording", "Always")[pipMode]
             }),

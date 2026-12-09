@@ -39,7 +39,7 @@ the front and rear cameras record at the same time into a single video.
 **On the bike**
 - **Buttons:** the phone's volume buttons (or a cheap Bluetooth selfie shutter) work as the shutter.
   Headset/intercom buttons are deliberately not used, so they keep controlling your music.
-- **Ride mode** (🏍 button, on by default): 8 seconds after recording starts the screen goes black
+- **Ride mode** (🏍 Ride button in the top bar — one tap on/off, yellow = on): 8 seconds after recording starts the screen goes black
   to save battery and heat, while recording continues. Tap once to wake.
 - **Heat, battery and storage protection:** a red banner warns when the phone is getting hot, battery is
   15% or less, or storage is low (with warning beeps while recording). Dual recordings start at 720p
@@ -89,7 +89,7 @@ the front and rear cameras record at the same time into a single video.
 - Options: Off, While recording (default), Always (in Video and Dual/Vlog modes).
 
 **Controls**
-- Top bar: flash/torch, timer, stabilization, mic, and **⚙ Settings** (Camera, Dual/Vlog, Sound, Ride
+- Top bar: flash/torch, timer, stabilization, mic, **🏍 Ride mode**, and **⚙ Settings** (Camera, Dual/Vlog, Sound, Ride
   sections, plus a buttons & gestures cheat sheet).
 - Dual/Vlog: **▦ Layout** opens a visual layout picker; the row shows only what applies to that layout.
 - While recording, the left of the shutter shows **Pause** and **⏩ Fast-forward**.
