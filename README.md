@@ -81,6 +81,13 @@ the front and rear cameras record at the same time into a single video.
 - **Speed blur effect** (Off / Subtle / Strong, Dual/Vlog mode): a live radial "speed lines" blur at the
   edges of the road camera that grows with GPS speed (none below 15 km/h, full at 90 km/h). The centre stays sharp.
 
+**Floating window (⚙ Settings → Ride → Floating window when you leave)**
+- When you leave VlogCam (Home button, swipe, or opening Maps), it shrinks into a small floating
+  picture-in-picture window and **keeps recording**. Drag it anywhere; tap it to go back.
+- The window has its own buttons: **Stop** and **⏩ fast-forward** while recording, **● Record** otherwise.
+- Swiping the window away stops and saves the recording.
+- Options: Off, While recording (default), Always (in Video and Dual/Vlog modes).
+
 **Controls**
 - Top bar: flash/torch, timer, stabilization, mic, and **⚙ Settings** (Camera, Dual/Vlog, Sound, Ride
   sections, plus a buttons & gestures cheat sheet).

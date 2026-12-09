@@ -294,7 +294,8 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         orientationListener.disable()
-        handler.removeCallbacks(healthMonitor)
+        // In the floating window we keep watching heat/battery/storage while recording.
+        if (!isInPip()) handler.removeCallbacks(healthMonitor)
         exitRideMode()
         savePrefs()
         cancelCountdown()
@@ -315,6 +316,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         runCatching { segmenter.close() }
         runCatching { toneGen?.release() }
+        if (pipReceiverRegistered) runCatching { unregisterReceiver(pipReceiver) }
         analysisExecutor.shutdown()
         dualRenderer?.release()
         dualRenderer = null
@@ -629,6 +631,7 @@ class MainActivity : AppCompatActivity() {
             fastActive = true
         }
         feedback(if (fastActive) "fast_on" else "fast_off")
+        updatePipParams()
         refreshUi()
     }
 
@@ -713,7 +716,111 @@ class MainActivity : AppCompatActivity() {
 
     /** Called whenever recording starts or stops. */
     private fun onRecordingStateChanged() {
-        if (isRecording) scheduleRideMode() else exitRideMode()
+        if (isRecording && !isInPip()) scheduleRideMode() else exitRideMode()
+        updatePipParams()
+    }
+
+    // ---------------------------------------------------------------- floating window (picture-in-picture)
+
+    /** 0 = off, 1 = only while recording (default), 2 = always (Video and Dual/Vlog). */
+    private var pipMode = 1
+    private var pipReceiverRegistered = false
+
+    private fun isInPip(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode
+
+    private fun pipAllowed(): Boolean = when (pipMode) {
+        0 -> false
+        1 -> isRecording
+        else -> mode != Mode.PHOTO
+    }
+
+    private val pipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getStringExtra("cmd")) {
+                "record" -> if (!isRecording) onShutter()
+                "stop" -> if (isRecording) {
+                    if (mediaRecorder != null) stopDualRecording() else stopRecording()
+                }
+                "fast" -> toggleFastForward()
+            }
+            updatePipParams()
+        }
+    }
+
+    private fun pipAction(cmd: String, icon: Int, title: String, code: Int): android.app.RemoteAction {
+        val pi = android.app.PendingIntent.getBroadcast(
+            this, code,
+            Intent(PIP_ACTION).setPackage(packageName).putExtra("cmd", cmd),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, icon), title, title, pi
+        )
+    }
+
+    private fun pipParams(): android.app.PictureInPictureParams {
+        val portrait = b.root.width <= b.root.height
+        val aspect = if (mode == Mode.DUAL) dualFrame.aspect(portrait) else if (portrait) 9f / 16f else 16f / 9f
+        val ratio = if (aspect < 1f) android.util.Rational(1000, (1000 / aspect).toInt())
+        else android.util.Rational((1000 * aspect).toInt(), 1000)
+        val actions = buildList {
+            if (isRecording) {
+                add(pipAction("stop", R.drawable.ic_pip_stop, "Stop recording", 1))
+                add(pipAction("fast", if (fastActive) R.drawable.ic_pip_fast_on else R.drawable.ic_pip_fast,
+                    if (fastActive) "End fast-forward" else "Fast-forward", 2))
+            } else {
+                add(pipAction("record", R.drawable.ic_pip_record, "Start recording", 3))
+            }
+        }
+        val builder = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(ratio)
+            .setActions(actions)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(pipAllowed())
+            builder.setSeamlessResizeEnabled(false)
+        }
+        return builder.build()
+    }
+
+    /** Keeps the system's floating-window settings (auto-enter, buttons) up to date. */
+    private fun updatePipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Android 12+ enters automatically (auto-enter); older versions need this call.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipAllowed()) {
+            runCatching { enterPictureInPictureMode(pipParams()) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // Only the picture in the floating window; the system shows the Record/Stop/⏩ buttons.
+        b.controls.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        b.gridOverlay.visibility = if (!isInPictureInPictureMode && gridOn) View.VISIBLE else View.GONE
+        if (isInPictureInPictureMode) {
+            exitRideMode()
+            handler.removeCallbacks(healthMonitor)
+            handler.post(healthMonitor)
+            if (!pipReceiverRegistered) {
+                ContextCompat.registerReceiver(
+                    this, pipReceiver, android.content.IntentFilter(PIP_ACTION),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                pipReceiverRegistered = true
+            }
+        } else {
+            if (pipReceiverRegistered) {
+                runCatching { unregisterReceiver(pipReceiver) }
+                pipReceiverRegistered = false
+            }
+            if (isRecording) scheduleRideMode()
+        }
+        updatePipParams()
     }
 
     // ---------------------------------------------------------------- heat, battery & storage
@@ -821,6 +928,7 @@ class MainActivity : AppCompatActivity() {
         sharpOn = prefs.getBoolean("sharp", false)
         horizonMode = prefs.getInt("horizon", 0).coerceIn(0, 2)
         speedBlurLevel = prefs.getInt("speedBlur", 0).coerceIn(0, 2)
+        pipMode = prefs.getInt("pip", 1).coerceIn(0, 2)
         ffMotionBlur = prefs.getBoolean("ffBlur", true)
         micChoice = prefs.getString("micChoice", "phone")!!
         windLevel = prefs.getInt("wind", 0)
@@ -852,6 +960,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("sharp", sharpOn)
             .putInt("horizon", horizonMode)
             .putInt("speedBlur", speedBlurLevel)
+            .putInt("pip", pipMode)
             .putBoolean("ffBlur", ffMotionBlur)
             .putString("micChoice", micChoice)
             .putInt("wind", windLevel)
@@ -991,6 +1100,7 @@ class MainActivity : AppCompatActivity() {
         }
         updateHud()
         updateHorizonSensor()
+        updatePipParams()
         refreshUi()
     }
 
@@ -1499,6 +1609,11 @@ class MainActivity : AppCompatActivity() {
             refreshUi()
         }
         b.btnSettings.setOnClickListener { showSettingsSheet() }
+        b.btnPip.setOnClickListener {
+            pipMode = (pipMode + 1) % 3
+            updatePipParams()
+            refreshUi()
+        }
         b.btnSpeedBlur.setOnClickListener {
             speedBlurLevel = (speedBlurLevel + 1) % 3
             if (speedBlurLevel > 0 && !hasLocationPermission()) {
@@ -1762,6 +1877,7 @@ class MainActivity : AppCompatActivity() {
         b.btnSharp.visibility = if (mode == Mode.PHOTO) View.GONE else View.VISIBLE
         b.btnHorizon.visibility = if (mode == Mode.DUAL) View.VISIBLE else View.GONE
         b.btnSpeedBlur.visibility = if (mode == Mode.DUAL) View.VISIBLE else View.GONE
+        b.btnPip.visibility = if (mode == Mode.PHOTO) View.GONE else View.VISIBLE
         b.btnFfBlur.visibility = if (mode == Mode.PHOTO) View.GONE else View.VISIBLE
         b.btnHorizon.text = "Horizon " + arrayOf("Off", "Level mount", "Lock horizon")[horizonMode]
         b.btnSharp.text = if (sharpOn) "Sharp motion On" else "Sharp motion Off"
@@ -2301,6 +2417,9 @@ class MainActivity : AppCompatActivity() {
             SettingRow("Sound", "Microphone", b.btnMicSource, { Mics.find(this, micChoice).label }),
             SettingRow("Sound", "Wind filter", b.btnWind, { arrayOf("Off", "Light", "Strong")[windLevel] }),
             SettingRow("Ride", "Ride mode (dark screen)", b.btnRide, { if (rideAuto) "On" else "Off" }),
+            SettingRow("Ride", "Floating window when you leave", b.btnPip, {
+                arrayOf("Off", "While recording", "Always")[pipMode]
+            }),
             SettingRow("Ride", "Speed overlay", b.btnOverlay, { if (overlayOn) "On" else "Off" }),
             SettingRow("Ride", "Overlay position", b.btnOverlayPos, {
                 when (overlayCorner) {
@@ -2784,6 +2903,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "VlogCam"
         private const val RIDE_DELAY_MS = 8_000L
+        private const val PIP_ACTION = "com.vlogcam.app.PIP_CONTROL"
         private const val SEGMENT_SECONDS = 600L
         private const val MIN_FREE_BYTES = 300L * 1024 * 1024
         private const val LOW_FREE_BYTES = 2L * 1024 * 1024 * 1024
