@@ -88,6 +88,13 @@ the front and rear cameras record at the same time into a single video.
 - Swiping the window away stops and saves the recording.
 - Options: Off, While recording (default), Always (in Video and Dual/Vlog modes).
 
+**Wider view (⚙ Settings → Dual / Vlog → Wide view, on by default)**
+- Dual/Vlog uses the cameras' full 4:3 sensor instead of a 16:9 crop, so 1:1, 4:5 and Fit layouts
+  show noticeably more of the scene (9:16 frames look the same). Falls back to 16:9 automatically if
+  the phone can't do it with both cameras.
+- On phones with more than one front or rear camera, the widest one is used.
+- **⚙ Settings → 📷 Camera details** lists each camera's field of view, zoom range and dual support.
+
 **Controls**
 - Top bar: flash/torch, timer, stabilization, mic, **🏍 Ride mode**, and **⚙ Settings** (Camera, Dual/Vlog, Sound, Ride
   sections, plus a buttons & gestures cheat sheet).

@@ -550,6 +550,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var wideView = true
     private var sharpOn = false
     private var soloSlot = 0
     private val sharp by lazy { SharpMotion { dualRenderer } }
@@ -926,6 +927,7 @@ class MainActivity : AppCompatActivity() {
         rideAuto = prefs.getBoolean("rideAuto", true)
         fastSpeed = prefs.getInt("fastSpeed", 8)
         sharpOn = prefs.getBoolean("sharp", false)
+        wideView = prefs.getBoolean("wideView", true)
         horizonMode = prefs.getInt("horizon", 0).coerceIn(0, 2)
         speedBlurLevel = prefs.getInt("speedBlur", 0).coerceIn(0, 2)
         pipMode = prefs.getInt("pip", 1).coerceIn(0, 2)
@@ -958,6 +960,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("rideAuto", rideAuto)
             .putInt("fastSpeed", fastSpeed)
             .putBoolean("sharp", sharpOn)
+            .putBoolean("wideView", wideView)
             .putInt("horizon", horizonMode)
             .putInt("speedBlur", speedBlurLevel)
             .putInt("pip", pipMode)
@@ -1080,6 +1083,15 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "Bind failed (stab=$allowStab)", e)
                 if (allowStab && stabilizationActive) continue
+                if (mode == Mode.DUAL && wideView) {
+                    wideView = false
+                    Toast.makeText(
+                        this, "Wide view isn't supported in this mode on this phone – using 16:9",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    bindCamera()
+                    return
+                }
                 if (mode == Mode.DUAL && dualLayout == DualLayout.CUTOUT) {
                     dualLayout = DualLayout.PIP
                     applyDualSettings()
@@ -1120,13 +1132,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindSingle(provider: ProcessCameraProvider, allowStab: Boolean) {
-        var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-        if (!provider.hasCamera(selector)) {
+        val all = provider.availableCameraInfos
+        if (all.none { it.lensFacing == lensFacing }) {
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK)
                 CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-            selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
         }
-        val info = selector.filter(provider.availableCameraInfos).first()
+        val info = widestCamera(all, lensFacing) ?: all.first()
+        val selector = info.cameraSelector
         val rotation = displayRotation()
         val ratio = if (mode == Mode.VIDEO) AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
         else AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
@@ -1206,6 +1218,40 @@ class MainActivity : AppCompatActivity() {
 
     private class DualUnsupportedException : Exception()
 
+    /** Field of view (degrees) across the sensor's long side, from focal length and sensor size. */
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.camera2.interop.ExperimentalCamera2Interop::class])
+    private fun fovDegrees(info: CameraInfo): Float = runCatching {
+        val c = androidx.camera.camera2.interop.Camera2CameraInfo.from(info)
+        val focal = c.getCameraCharacteristic(
+            android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS
+        )?.minOrNull() ?: return 0f
+        val size = c.getCameraCharacteristic(
+            android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE
+        ) ?: return 0f
+        Math.toDegrees(2.0 * kotlin.math.atan(maxOf(size.width, size.height) / (2.0 * focal))).toFloat()
+    }.getOrDefault(0f)
+
+    /** The camera facing [facing] with the widest view (some phones have several front cameras). */
+    private fun widestCamera(infos: List<CameraInfo>, facing: Int): CameraInfo? =
+        infos.filter { it.lensFacing == facing }.maxByOrNull { fovDegrees(it) }
+
+    /** Vlog streams: full 4:3 sensor (widest view) or 16:9. */
+    private fun vlogResolution(): ResolutionSelector = if (wideView) {
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(
+                androidx.camera.core.resolutionselector.ResolutionStrategy(
+                    Size(1920, 1440),
+                    androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                )
+            )
+            .build()
+    } else {
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+            .build()
+    }
+
     private fun bindDual(provider: ProcessCameraProvider, allowStab: Boolean) {
         val renderer = dualRenderer ?: throw IllegalStateException("Renderer not ready")
         if (dualLayout == DualLayout.SOLO) {
@@ -1214,10 +1260,10 @@ class MainActivity : AppCompatActivity() {
         }
         val pairs = provider.availableConcurrentCameraInfos
         if (pairs.isEmpty()) throw DualUnsupportedException()
-        val pair = pairs.firstOrNull { list ->
+        val pair = pairs.filter { list ->
             list.any { it.lensFacing == CameraSelector.LENS_FACING_BACK } &&
                 list.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT }
-        } ?: pairs.first()
+        }.maxByOrNull { list -> list.sumOf { fovDegrees(it).toDouble() } } ?: pairs.first()
         if (pair.size < 2) throw DualUnsupportedException()
         val back = pair.firstOrNull { it.lensFacing == CameraSelector.LENS_FACING_BACK } ?: pair[0]
         val other = pair.first { it !== back }
@@ -1228,9 +1274,7 @@ class MainActivity : AppCompatActivity() {
         layoutDualSurface()
 
         val rotation = displayRotation()
-        val resolution = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-            .build()
+        val resolution = vlogResolution()
         val stabSupported = infos.all {
             runCatching { Preview.getPreviewCapabilities(it).isStabilizationSupported }.getOrDefault(false)
         }
@@ -1256,10 +1300,13 @@ class MainActivity : AppCompatActivity() {
             androidx.camera.core.ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                        .setAspectRatioStrategy(
+                            if (wideView) AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                            else AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                        )
                         .setResolutionStrategy(
                             androidx.camera.core.resolutionselector.ResolutionStrategy(
-                                Size(640, 360),
+                                if (wideView) Size(640, 480) else Size(640, 360),
                                 androidx.camera.core.resolutionselector.ResolutionStrategy
                                     .FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
                             )
@@ -1301,7 +1348,7 @@ class MainActivity : AppCompatActivity() {
     /** Vlog pipeline with just one camera (rear by default; Swap picks the front). */
     private fun bindSolo(provider: ProcessCameraProvider, allowStab: Boolean, renderer: DualRenderer) {
         val facing = if (dualSwapped) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
-        val info = provider.availableCameraInfos.firstOrNull { it.lensFacing == facing }
+        val info = widestCamera(provider.availableCameraInfos, facing)
             ?: provider.availableCameraInfos.first()
         val front = info.lensFacing == CameraSelector.LENS_FACING_FRONT
         val slot = if (front) 1 else 0
@@ -1317,11 +1364,7 @@ class MainActivity : AppCompatActivity() {
             runCatching { Preview.getPreviewCapabilities(info).isStabilizationSupported }.getOrDefault(false)
         stabilizationActive = allowStab && stabilizationOn && stabilizationSupported
         val p = Preview.Builder()
-            .setResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                    .build()
-            )
+            .setResolutionSelector(vlogResolution())
             .setTargetRotation(rotation)
             .apply { if (stabilizationActive) setPreviewStabilizationEnabled(true) }
             .also { sharp.attach(it, slot) }
@@ -1617,6 +1660,11 @@ class MainActivity : AppCompatActivity() {
             refreshUi()
         }
         b.btnSettings.setOnClickListener { showSettingsSheet() }
+        b.btnWideView.setOnClickListener {
+            if (isRecording) return@setOnClickListener
+            wideView = !wideView
+            bindCamera()
+        }
         b.btnPip.setOnClickListener {
             pipMode = (pipMode + 1) % 3
             updatePipParams()
@@ -1883,6 +1931,8 @@ class MainActivity : AppCompatActivity() {
         b.btnFast.setTextColor(if (fastActive) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         b.btnFastSpeed.text = "⏩ Fast-forward speed ${fastSpeed}x"
         b.btnSharp.visibility = if (mode == Mode.PHOTO) View.GONE else View.VISIBLE
+        b.btnWideView.visibility = if (mode == Mode.DUAL) View.VISIBLE else View.GONE
+        b.btnWideView.isEnabled = !isRecording
         b.btnHorizon.visibility = if (mode == Mode.DUAL) View.VISIBLE else View.GONE
         b.btnSpeedBlur.visibility = if (mode == Mode.DUAL) View.VISIBLE else View.GONE
         b.btnPip.visibility = if (mode == Mode.PHOTO) View.GONE else View.VISIBLE
@@ -2422,6 +2472,7 @@ class MainActivity : AppCompatActivity() {
             SettingRow("Camera", "Sharp motion (less vibration blur)", b.btnSharp, { if (sharpOn) "On" else "Off" }),
             SettingRow("Camera", "Mirror front camera", b.btnMirror, { if (mirrorFront) "On" else "Off" }),
             SettingRow("Dual / Vlog", "Recording quality", b.btnDualQuality, { if (dualFullHd) "1080p" else "720p" }),
+            SettingRow("Dual / Vlog", "Wide view (full sensor)", b.btnWideView, { if (wideView) "On" else "Off" }),
             SettingRow("Sound", "Microphone", b.btnMicSource, { Mics.find(this, micChoice).label }),
             SettingRow("Sound", "Wind filter", b.btnWind, { arrayOf("Off", "Light", "Strong")[windLevel] }),
             SettingRow("Ride", "Floating window when you leave", b.btnPip, {
@@ -2503,6 +2554,13 @@ class MainActivity : AppCompatActivity() {
             list.addView(line)
         }
         list.addView(TextView(this).apply {
+            text = "📷  Camera details"
+            textSize = 16f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(0, (22 * dp).toInt(), 0, (8 * dp).toInt())
+            setOnClickListener { showCameraDetails() }
+        })
+        list.addView(TextView(this).apply {
             text = "❓  Buttons & gestures"
             textSize = 16f
             setTextColor(0xFFFFFFFF.toInt())
@@ -2511,6 +2569,40 @@ class MainActivity : AppCompatActivity() {
         })
         sheet.setContentView(android.widget.ScrollView(this).apply { addView(list) })
         sheet.show()
+    }
+
+    /** Lists every camera the phone gives apps: side, field of view, zoom range, dual pairs. */
+    private fun showCameraDetails() {
+        val provider = cameraProvider ?: return
+        val infos = provider.availableCameraInfos
+        val pairs = runCatching { provider.availableConcurrentCameraInfos }.getOrDefault(emptyList())
+        val inUse = (dualCameras.map { it.cameraInfo } + listOfNotNull(camera?.cameraInfo)).toSet()
+        val text = buildString {
+            infos.forEachIndexed { i, info ->
+                val side = when (info.lensFacing) {
+                    CameraSelector.LENS_FACING_FRONT -> "Front"
+                    CameraSelector.LENS_FACING_BACK -> "Rear"
+                    else -> "External"
+                }
+                val z = info.zoomState.value
+                val zoom = if (z != null) String.format(Locale.US, "%.1fx – %.0fx", z.minZoomRatio, z.maxZoomRatio)
+                else "unknown"
+                val physical = runCatching { info.physicalCameraInfos }.getOrNull()
+                    ?.map { String.format(Locale.US, "%.0f°", fovDegrees(it)) }?.sorted().orEmpty()
+                val dual = pairs.any { p -> p.any { it == info } }
+                append("Camera ${i + 1} · $side")
+                if (info in inUse) append("  (in use)")
+                append("\n  View ${String.format(Locale.US, "%.0f°", fovDegrees(info))} · zoom $zoom")
+                if (physical.size > 1) append("\n  Lenses inside: ${physical.joinToString(", ")}")
+                append("\n  Usable in dual mode: ${if (dual) "yes" else "no"}\n\n")
+            }
+            append("Wide view (full sensor): ${if (wideView) "On" else "Off"}")
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Camera details")
+            .setMessage(text)
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun showHelp() {
